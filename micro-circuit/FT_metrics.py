@@ -10,9 +10,44 @@ from brian2 import *
 import matplotlib.pyplot as plt
 import seaborn as sns
 
-from scipy.signal import convolve, windows, find_peaks
+from scipy.signal import convolve, windows, find_peaks, butter, sosfilt
+from scipy.ndimage import gaussian_filter
 
 
+def preprocess_fft(bin_spikes, dt, max_spike_freq = 100, gauss_sigma = 2.0, FILTER = True):
+    """
+    Pre-processing steps for the fft peak finding analysis and FT_distance calculations. 
+    
+    """
+
+    # subtract the mean to remove 0 peak
+    bin_spikes -= np.mean(bin_spikes)
+
+    if FILTER:
+        # apply a butterworth filter with a target cutoff frequency to the spike train
+        bw_order = 10
+        bw_filter = butter(N = bw_order, Wn = max_spike_freq, btype = 'lowpass', fs = 1000/dt, output = 'sos')
+
+        filtered_spikes = sosfilt(bw_filter, bin_spikes)
+    else:
+        filtered_spikes = bin_spikes
+    
+    fft, freq = calculate_FT(filtered_spikes, dt)
+
+    n_freq = len(freq[(freq >= 0.) & (freq <= 1.1*max_spike_freq)])
+    
+    # frequency values
+    fft_freqs = freq[:n_freq]
+
+    # fourier transform output
+    psd = np.abs(fft[:n_freq]) ** 2
+    psd /= np.linalg.norm(psd)      # normalise
+
+    # gaussian_filter
+    gauss_psd = gaussian_filter(psd, sigma = gauss_sigma)
+
+
+    return gauss_psd, fft_freqs
 
 
 def calculate_FT(binary_spikes, dt, filter = None):
@@ -123,7 +158,7 @@ def rolling_FT_diff(binary_spikes1, binary_spikes2, dt, window, filter = None, f
     return rolling_FT
 
 
-def get_top_fft_peaks(fft_values, fft_freqs, min_freq=0, num_peaks=1):
+def get_top_fft_peaks(fft_values, fft_freqs, min_freq=0, num_peaks=1, prominence=0.005):
     """
     Identifies the top N peak frequencies and magnitudes as separate arrays.
     
@@ -138,7 +173,7 @@ def get_top_fft_peaks(fft_values, fft_freqs, min_freq=0, num_peaks=1):
     magnitudes = np.abs(fft_values[positive_mask])
     
     # 2. Find local maxima
-    peak_indices, _ = find_peaks(magnitudes)
+    peak_indices, _ = find_peaks(magnitudes, prominence = prominence)
     
     found_freqs = freqs_filtered[peak_indices]
     found_heights = magnitudes[peak_indices]

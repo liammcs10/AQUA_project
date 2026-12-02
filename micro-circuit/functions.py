@@ -8,7 +8,7 @@ from scipy.stats import entropy
 from matplotlib.colors import ListedColormap
 
 
-
+""" ============ PLOTTING FUNCTIONS =============== """
 
 def visualise_connectivity(S):
     Ns = len(S.source)
@@ -236,3 +236,38 @@ def plot_peak_and_series(f, idx_arr, spikes_E1, spikes_E2, X_E1, X_E2, df, f_val
         ax[layout[n][0]].set_ylabel(f'f = {f[n]}')
     
     return fig, ax
+
+
+""" ============ ORDER PARAMETER =============== """
+
+
+def calculate_neuron_phase(spikes, dt, N_iter):
+    '''
+    Calculate the 'phase' of each neuron in time.
+
+    phi(t) = 2*pi*m + 2*pi*(t - t_m)/(t_m+1 - t_m)
+
+    spikes: NaN-padded array (neurons x spikes) of spike times, same units as dt.
+    Phase is NaN before a neuron's first spike and after its last spike.
+    '''
+    t = np.arange(N_iter) * dt
+    phi = np.full((len(spikes), N_iter), np.nan)
+
+    for n, row in enumerate(spikes):
+        spk = np.sort(row[~np.isnan(row)])
+        m = np.searchsorted(spk, t, side='right') - 1   # index of last spike <= t
+        ok = (m >= 0) & (m < len(spk) - 1)
+        phi[n, ok] = 2 * np.pi * m[ok] + 2 * np.pi * (t[ok] - spk[m[ok]]) / (spk[m[ok] + 1] - spk[m[ok]])
+
+    return phi
+
+
+def calculate_order_parameter(phi):
+    '''
+    Returns the order parameter R(t) as a measure of synchrony as defined by Kuramoto (1984)
+
+    R(t) = | (1/N) * sum_j exp(i*phi_j(t)) |, between 0 (asynchronous) and 1 (synchronous).
+    '''
+    return np.abs(np.mean(np.exp(1j * phi), axis=0)) 
+    
+

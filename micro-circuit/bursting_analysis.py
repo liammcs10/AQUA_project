@@ -277,27 +277,27 @@ def simulate(E_neuron, I_neuron, INPUT_E, W, e_val, f_vals, tau_val, outfile, IN
     syn_E2_I.connect(condition = 'i == j')         # both excitatory neurons connect to I
 
     ## set inh. synapse variables for post-syn population
-    syn_E2_I.w_exc[:, :] = 50   # pA, weight from I -> E1
+    syn_E1_I.w_exc[:, :] = 50   # pA, weight from I -> E1
     syn_E2_I.w_exc[:, :] = 50   # pA, weight from I -> E2
 
 
     ''' - - I to E1 and E2 synapses (adaptive) - - '''
     syn_I_E1 = Synapses(I, E1,
                 model = model_stdp,
-                on_pre = on_pre_stdp_exc,
+                on_pre = on_pre_stdp_inh,
                 on_post = on_post_stdp,
                 method = 'rk2')
     syn_I_E1.connect(condition = 'i == j')         # both excitatory neurons connect to I
 
     syn_I_E2 = Synapses(I, E2,
                 model = model_stdp,
-                on_pre = on_pre_stdp_exc,
+                on_pre = on_pre_stdp_inh,
                 on_post = on_post_stdp,
                 method = 'rk2')
     syn_I_E2.connect(condition = 'i == j')         # both excitatory neurons connect to I
 
     ## set inh. synapse variables for post-syn population
-    syn_I_E2.w_exc[:, :] = 50   # pA, weight from I -> E1
+    syn_I_E1.w_exc[:, :] = 50   # pA, weight from I -> E1
     syn_I_E2.w_exc[:, :] = 50   # pA, weight from I -> E2
 
 
