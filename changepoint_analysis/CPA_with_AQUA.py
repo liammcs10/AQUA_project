@@ -65,6 +65,7 @@ from changepoynt.visualization.score_plotting import plot_data_and_score
 
 import stumpy
 from joblib import Parallel, delayed
+from brian2 import start_scope, defaultclock, TimedArray, SpikeMonitor, StateMonitor, Network, ms
 
 
 
@@ -93,6 +94,10 @@ def main():
 
     # what changes at the CP: 'mean' (step in the input current) or 'variance' (jump in the noise variance)
     CHANGE = os.environ.get('CHANGE', 'mean')
+    # autapse model: 'mono' (monoexponential, batchAQUA) or 'biexp' (biexponential, brian2); tags every output file
+    AUTAPSE = os.environ.get('AUTAPSE', 'mono')
+    if AUTAPSE not in ('mono', 'biexp'):
+        raise ValueError(f"AUTAPSE must be 'mono' or 'biexp', not {AUTAPSE!r}")
 
     if CHANGE == 'mean':
         # height of the change point
@@ -119,17 +124,19 @@ def main():
 
     # protocol of CPA_population_random_init.ipynb: random initial state + high-noise warm-up (run extended by T_WARMUP)
     RANDOM_INIT, T_WARMUP, VAR_WARMUP = True, 500, 250     # -, ms, pA^2
-    warm = dict(random_init = RANDOM_INIT, t_warmup = T_WARMUP, var_warmup = VAR_WARMUP)
+    warm = dict(random_init = RANDOM_INIT, t_warmup = T_WARMUP, var_warmup = VAR_WARMUP,
+                biexponential = AUTAPSE == 'biexp')
 
-    #outfile = 'CPA_data_N100.pickle'
+    tag = f'N{N_repeats}_{AUTAPSE}'
+    #outfile = f'CPA_data_{tag}.pickle'
     #simulate_w_fluss(RS, f_values, d_H, var, window, N_repeats, outfile)
 
     # ISI / KS changepoint (spike times only)
     n_isi = 5       # ISIs per window (RS neuron fires ~4 Hz at I_0 = 60, so only ~6-12 ISIs before the CP)
     method = 'llr_pair'     # or 'ks', 'llr', 'edivisive_isi', 'edivisive_time', 'npid'
-    spike_file = None   # None = simulate; or e.g. 'CPA_cusum_mean_N100_spikes.pickle' to re-analyse saved spikes
-    outfile = f'CPA_cusum_{CHANGE}_N{N_repeats}_{method}.pickle'
-    spike_out = f'CPA_cusum_{CHANGE}_N{N_repeats}_spikes.pickle'
+    spike_file = None   # None = simulate; or e.g. 'CPA_cusum_mean_N100_mono_spikes.pickle' to re-analyse saved spikes
+    outfile = f'CPA_cusum_{CHANGE}_{tag}_{method}.pickle'
+    spike_out = f'CPA_cusum_{CHANGE}_{tag}_spikes.pickle'
 
     # parallel runs: `python CPA_with_AQUA.py start stop` simulates repeats [start, stop) (spikes only),
     # `python CPA_with_AQUA.py merge` joins the parts into spike_out
@@ -146,14 +153,14 @@ def main():
                      spike_file = spike_file, change = CHANGE, spike_out = spike_out, **warm)
 
     # CUSUM on population PSTHs of k random trials, from a saved spike file
-    psth_cusum_analysis(spike_out, f'CPA_psth_{CHANGE}_N{N_repeats}_llr.pickle', method = 'llr')
+    psth_cusum_analysis(spike_out, f'CPA_psth_{CHANGE}_{tag}_llr.pickle', method = 'llr')
 
 
 
 def simulate_runs(model, f_values, d_H, var, N_repeats, T, changepoint, dt = 0.1,
                   I_0 = 60, noise_rate = 50, e = 0.2, tau = 2.0,
                   repeats_per_batch = 1, save_all = True, change = 'mean', rep_start = 0, random_init = False,
-                  t_warmup = 0, var_warmup = 0):
+                  t_warmup = 0, var_warmup = 0, biexponential = False, t_a1 = 1., t_a2 = 5.):
     """
     Simulates every (repeat, var, H, f) combination with a noisy step current and yields
     the results one batch of repeats at a time (so full V traces never all sit in memory).
@@ -174,6 +181,9 @@ def simulate_runs(model, f_values, d_H, var, N_repeats, T, changepoint, dt = 0.1
                             v_0 ~ U[-100, 20], u_0 ~ U[-100, 100], w_0 ~ U[-50, 50]
         t_warmup, var_warmup: noise variance is var_warmup [pA^2] for t < t_warmup [ms], then the condition's
                             own variance (mean unchanged). t_warmup should be < changepoint
+        biexponential:      False = monoexponential autapse (batchAQUA.update_batch, decay rate e, jump f).
+                            True = biexponential autapse via batchAQUA.meetBrian (brian2): f is the peak
+                            autapse current I_peak, t_a1/t_a2 the rise/decay times [ms]; e is ignored, tau is still the delay
     Yields:
         reps:   list of repeat indices in this batch
         out:    (X, t, spikes) if save_all, else the NaN-padded spike time array
@@ -207,7 +217,7 @@ def simulate_runs(model, f_values, d_H, var, N_repeats, T, changepoint, dt = 0.1
         reps = list(range(r0, min(r0 + repeats_per_batch, N_repeats)))
         print(f"Repeats {reps[0]}-{reps[-1]} of {N_repeats}")
 
-        I_inj = np.zeros((len(reps) * N_sims, N_iter))
+        I_inj = np.zeros((N_iter, len(reps) * N_sims)).T     # column-major: I_inj.T is contiguous, so brian's TimedArray needn't copy it
         for j, _ in enumerate(reps):
             for l, v in enumerate(var):
                 for m, h in enumerate(d_H):
@@ -232,7 +242,22 @@ def simulate_runs(model, f_values, d_H, var, N_repeats, T, changepoint, dt = 0.1
 
         batch = batchAQUA(batch_df)
         batch.Initialise(x_start, t_start)
-        out = batch.update_batch(dt, N_iter, I_inj, SAVE_ALL = save_all)
+        if biexponential:
+            start_scope()
+            defaultclock.dt = dt*ms
+            stim = TimedArray(I_inj.T, dt = dt*ms)
+            G, aut = batch.meetBrian(stim, autapse_type = 'biexponential',
+                                     t_a1 = t_a1, t_a2 = t_a2, I_peak = batch.f)
+            sm = SpikeMonitor(G)
+            objs = [G, aut, sm]
+            if save_all:
+                sv = StateMonitor(G, ['v', 'u', 'w'], record = True)
+                objs.append(sv)
+            Network(*objs).run(N_iter*dt*ms, namespace = {})     # stimulus lives in the group namespace
+            spk = pad_list([list(sm.spike_trains()[i]/ms) for i in range(len(batch_df))])
+            out = (np.stack([sv.v, sv.u, sv.w], axis = 1), sv.t/ms, spk) if save_all else spk
+        else:
+            out = batch.update_batch(dt, N_iter, I_inj, SAVE_ALL = save_all)
         del I_inj
 
         yield reps, out
@@ -278,7 +303,8 @@ def simulate_w_fluss(model, f_values, d_H, var, window, N_repeats, outfile):
 
 def simulate_w_cusum(model, f_values, d_H, var, n_isi, N_repeats, outfile,
                      stride = 1, repeats_per_batch = 5, t_discard = 200, method = 'ks', spike_file = None,
-                     change = 'mean', spike_out = None, rep_start = 0, random_init = False, t_warmup = 0, var_warmup = 0):
+                     change = 'mean', spike_out = None, rep_start = 0, random_init = False, t_warmup = 0, var_warmup = 0,
+                     biexponential = False, t_a1 = 1., t_a2 = 5.):
     """
     Changepoint detection for autaptic neurons from the ISI distribution of spikes.
     method = 'ks' (windowed KS test, default), 'llr' (log-likelihood-ratio CUSUM on fitted
@@ -304,6 +330,7 @@ def simulate_w_cusum(model, f_values, d_H, var, n_isi, N_repeats, outfile,
                             changepoint are then taken from the file (model and the passed values are ignored),
                             and so is change (files without it are 'mean')
         spike_out:          where to save the spike times (default: outfile + '_spikes.pickle')
+        biexponential, t_a1, t_a2: autapse model, see simulate_runs
         random_init, t_warmup, var_warmup: see simulate_runs; T and the changepoint are extended by t_warmup
         rep_start:          first repeat to simulate (N_repeats is then the stop index), see merge_spike_files.
                             outfile = None skips the CP analysis and returns the spikes dict
@@ -333,7 +360,8 @@ def simulate_w_cusum(model, f_values, d_H, var, n_isi, N_repeats, outfile,
         for reps, spike_arr in simulate_runs(model, f_values, d_H, var, N_repeats, T, changepoint, dt = dt,
                                              repeats_per_batch = repeats_per_batch, save_all = False,
                                              change = change, rep_start = rep_start, random_init = random_init,
-                                             t_warmup = t_warmup, var_warmup = var_warmup):
+                                             t_warmup = t_warmup, var_warmup = var_warmup,
+                                             biexponential = biexponential, t_a1 = t_a1, t_a2 = t_a2):
             row = 0
             for rep in reps:
                 for v in var:
@@ -352,7 +380,8 @@ def simulate_w_cusum(model, f_values, d_H, var, n_isi, N_repeats, outfile,
             pickle.dump({'spikes': spikes, 'f_values': f_values, 'd_H': d_H, 'var': var,
                          'N_repeats': N_repeats, 'changepoint': changepoint, 'dt': dt, 'T': T,
                          'change': change, 'rep_start': rep_start,
-                         'random_init': random_init, 't_warmup': t_warmup, 'var_warmup': var_warmup}, file)
+                         'random_init': random_init, 't_warmup': t_warmup, 'var_warmup': var_warmup,
+                         'biexponential': biexponential, 't_a1': t_a1, 't_a2': t_a2}, file)
         if outfile is None:
             return spikes
 
@@ -381,8 +410,8 @@ def merge_spike_files(parts, out):
     for p, s in zip(parts, saved):
         for k in ('f_values', 'd_H', 'var'):
             assert np.array_equal(s[k], ref[k]), f"{p}: {k} differs from {parts[0]}"
-        for k in ('changepoint', 'dt', 'T', 'change', 'random_init', 't_warmup', 'var_warmup'):
-            assert s[k] == ref[k], f"{p}: {k} differs from {parts[0]}"
+        for k in ('changepoint', 'dt', 'T', 'change', 'random_init', 't_warmup', 'var_warmup', 'biexponential'):
+            assert s.get(k) == ref.get(k), f"{p}: {k} differs from {parts[0]}"
         spikes.update(s['spikes'])
 
     N_repeats = max(s['N_repeats'] for s in saved)

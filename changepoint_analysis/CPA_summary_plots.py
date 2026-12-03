@@ -4,6 +4,7 @@ CPA_method_comparison_ISI, CPA_CP_estimate_CUSUM_mean, CPA_population and CPA_po
 Run from changepoint_analysis/. Figures go to {OUT}/{tag}_{CHANGE}_<name>.png.
 """
 import inspect
+import os
 import pickle
 import warnings
 import numpy as np
@@ -18,7 +19,8 @@ warnings.filterwarnings('ignore')
 from CPA_with_AQUA import *
 from aqua.plotting_functions import plot_raster
 
-tag, CHANGE = 'N250', 'mean'           # CHANGE: 'mean' or 'variance'
+AUTAPSE = os.environ.get('AUTAPSE', 'mono')     # 'mono' or 'biexp': which autapse model's data files to load
+tag, CHANGE = f'N250_{AUTAPSE}', 'mean'   # CHANGE: 'mean' or 'variance'
 ISI_METHODS = ['llr_pair', 'edivisive_isi'] #, 'ks', 'npid']
 PSTH_METHODS = ['edivisive'] #, 'llr', 'esst']
 PSTH_BIN, K, BIN = 25, 10, 50          # ms PSTH bin of the detectors, trials per PSTH, ms bin of the raster PSTH
@@ -38,12 +40,19 @@ T_DISCARD = max(200, saved.get('t_warmup', 0))     # ms, initial transient and a
 print(f"{tag} {CHANGE}: {saved['N_repeats']} repeats, T = {T} ms, change point at {true_cp} ms, discard {T_DISCARD} ms")
 
 
+# autapse label: biexp runs store their time constants in the spike file (f is then the peak current)
+if saved.get('biexponential', False):
+    AUT_LABEL = f't_a1 = {saved["t_a1"]}, t_a2 = {saved["t_a2"]} ms, τ = {sim["tau"]} ms'
+else:
+    AUT_LABEL = f'e = {sim["e"]}, τ = {sim["tau"]} ms'
+
+
 def title_mean(f, v, h):
-    return f'f = {f} pA, e = {sim["e"]}, τ = {sim["tau"]} ms\nstep h = {h} pA, var = {v} pA²'
+    return f'f = {f} pA, {AUT_LABEL}\nstep h = {h} pA, var = {v} pA²'
 
 
 def title_var(f, v, dv):
-    return f'f = {f} pA, e = {sim["e"]}, τ = {sim["tau"]} ms\nσ² = {v} → {v + dv} pA² (Δσ² = {dv})'
+    return f'f = {f} pA, {AUT_LABEL}\nσ² = {v} → {v + dv} pA² (Δσ² = {dv})'
 
 
 if CHANGE == 'mean':
