@@ -44,9 +44,11 @@ Pipeline-specific:
 |---|---|---|
 | Window | `window = 300` time steps (30 ms) | `n_isi = 5` ISIs (KS only) |
 | Method | - | `method = 'ks'`, `'llr'` or `'llr_pair'` |
-| Output file | `CPA_data_N100.pickle` | `CPA_cusum_{CHANGE}_N{N_repeats}_{method}.pickle` |
+| Output file | `CPA_data_N100_mono.pickle` | `CPA_cusum_{CHANGE}_N{N_repeats}_{AUTAPSE}_{method}.pickle` |
 
 Change these in `main()` to run a different sweep.
+
+Autapse model: the environment variable `AUTAPSE` picks `'mono'` (default; monoexponential autapse, `batchAQUA.update_batch`) or `'biexp'` (biexponential autapse via `batchAQUA.meetBrian` in brian2, `simulate_runs(biexponential = True)`). For biexp, `f` is the peak autapse current, `t_a1 = 1`, `t_a2 = 5` ms are the rise / decay times, `e` is ignored and `tau` is still the delay. Every data file carries the tag after the repeat count (`N250_mono`, `N250_biexp`); notebooks and `CPA_summary_plots.py` choose with their `AUTAPSE` variable. `AUTAPSE=biexp CHANGES=mean bash run_N250.sh` runs the full N250 biexp pipeline; `CPA_summary_biexp.ipynb` shows its summary plots.
 
 ### 2. Stimulus
 
@@ -132,7 +134,7 @@ For a variance change both Fisher measures are about the noise variance (divided
 | `KS distance` | two-sample KS statistic between the pooled pre and post ISIs, 0–1 (all methods, model-free) |
 | `energy distance`, `energy distance (log)` | energy distance between the pooled pre and post ISIs, in ms and on log(ISI) (all methods, model-free) |
 
-The CUSUM run also writes `CPA_cusum_{CHANGE}_N{N_repeats}_spikes.pickle`: a dict with `spikes[(repeat, v, h, f)]` (spike times; h is Δσ² for a variance change) plus `f_values`, `d_H`, `var`, `N_repeats`, `changepoint`, `dt`, `T` and `change` (missing in older files, which are all `'mean'`).
+The CUSUM run also writes `CPA_cusum_{CHANGE}_N{N_repeats}_{AUTAPSE}_spikes.pickle`: a dict with `spikes[(repeat, v, h, f)]` (spike times; h is Δσ² for a variance change) plus `f_values`, `d_H`, `var`, `N_repeats`, `changepoint`, `dt`, `T` and `change` (missing in older files, which are all `'mean'`).
 
 ### 6. Change point detection on population PSTHs (`psth_cusum_analysis()`)
 
@@ -145,7 +147,7 @@ Re-analyses a saved `_spikes.pickle` using population activity instead of single
    - `'llr'`: `fit_isi_distribution` on each reference, then `llr_cp`
    - `'ks'`: `ks_window_cp` with windows of `n_win` bins
    - `'fluss'`: `fluss_cp` with a window of `n_win` bins; the score is the CAC
-5. Output `CPA_psth_{change}_N{N_repeats}_{method}.pickle`, one row per resample per k per condition. The columns are `N` (resample), `k`, `variance`, `step_height`, `variance_step`, `autapse f`, `bin_ms`, `score`, `change point`, `method`, `pre dist`, `post dist`, `score per s` and the divergence and model-free distance columns from step 5. Divergences are per bin (`divergence per s` per second); they are NaN for `'ks'` and `'fluss'`. There are no Fisher columns.
+5. Output `CPA_psth_{change}_N{N_repeats}_{AUTAPSE}_{method}.pickle`, one row per resample per k per condition. The columns are `N` (resample), `k`, `variance`, `step_height`, `variance_step`, `autapse f`, `bin_ms`, `score`, `change point`, `method`, `pre dist`, `post dist`, `score per s` and the divergence and model-free distance columns from step 5. Divergences are per bin (`divergence per s` per second); they are NaN for `'ks'` and `'fluss'`. There are no Fisher columns.
 
 ### Running
 
@@ -194,7 +196,7 @@ All detectors take `return_trace = True` to also return the per-window/per-ISI v
 |---|---|
 | `CUSUM_method_demo.ipynb` | Worked example of the KS, LLR and ISI-pair LLR methods on one condition: references, fitted distributions, return maps and detection traces. Start here for the CUSUM pipeline. |
 | `AQUA_CPA_plots_CUSUM_mean.ipynb` | Loads a CUSUM results pickle and plots psychometric curves, AUC of score / score per s / divergence vs `f` and variance, change point errors, weighted accuracy and change point histograms. |
-| `CPA_CUSUM_variance.ipynb` | Analysis of the variance change point (`CPA_cusum_variance_N100_llr_pair.pickle`): example ISI / ISI-pair distributions, score and AUC, change point errors, hit rate and tolerance ROC, histograms, and the divergence measures, all against the variance jump Δσ². Combines the three `_mean` notebooks. |
+| `CPA_CUSUM_variance.ipynb` | Analysis of the variance change point (`CPA_cusum_variance_N100_mono_llr_pair.pickle`): example ISI / ISI-pair distributions, score and AUC, change point errors, hit rate and tolerance ROC, histograms, and the divergence measures, all against the variance jump Δσ². Combines the three `_mean` notebooks. |
 | `CPA_divergences_CUSUM_mean.ipynb` | Plots the divergence measures (KL, Jeffreys, JS, local and across-step Fisher information) against step height, per noise level and per neuron. Also: their mean vs `f`, JS / Fisher heatmaps, and checks (local vs across-step Fisher, evidence collected vs Jeffreys per s). Ends with the model-free KS / energy distances and how they compare with the fitted measures. Uses one row per condition; drops var = 0 by default. |
 | `CPA_population.ipynb` | Population view of the CUSUM spike files: raster of all 100 repeats with the trial-averaged firing rate (PSTH) below, for a few example conditions and autapse strengths. One section for the mean change and one for the variance change, each with a full-trial and a zoomed (CP ± 500 ms) figure. Uses `plot_raster` from `aqua.plotting_functions`. Section 3 runs the CUSUM / FLUSS detectors on k-trial PSTHs (`CPA_psth_*` files): a worked `llr` example, then hit rate vs change size and vs `f` for each k. |
 | `AQUA_CPA_plots_FLUSS.ipynb` | The same for FLUSS results (CAC psychometric curves, AUC vs `f`, change point error distributions). Saves figures to `plots/`. |
@@ -213,18 +215,18 @@ All detectors take `return_trace = True` to also return the per-window/per-ISI v
 
 | File | Contents |
 |---|---|
-| `CPA_data_N100.pickle` | FLUSS results: 100 repeats, noise resampled at 50 Hz. |
-| `CPA_data_N10.pickle` | Earlier FLUSS run: 10 repeats, noise resampled at 10 kHz. |
-| `CPA_cusum_variance_N100_spikes.pickle` | Raw spike times for the 100-repeat variance change point sweep (T = 10 s, CP at 5 s). |
-| `CPA_cusum_variance_N100_llr_pair.pickle` | ISI-pair LLR CUSUM on the variance change point sweep. |
-| `CPA_cusum_mean_N100_spikes.pickle` | Raw spike times for the 100-repeat CUSUM sweep (T = 10 s, CP at 5 s). |
-| `CPA_cusum_mean_N100_ks.pickle` | Windowed KS CUSUM (`n_isi` = 5). |
-| `CPA_cusum_mean_N100_llr.pickle` | LLR CUSUM, families gamma / lognormal / inverse Gaussian only. |
-| `CPA_cusum_mean_N100_llr_gmm.pickle` | LLR CUSUM, plus 2-component log-ISI mixture. |
-| `CPA_cusum_mean_N100_llr_gmm3.pickle` | LLR CUSUM, plus 2- and 3-component mixtures (current default), with score per s and divergence columns. |
-| `CPA_cusum_mean_N100_llr_pair.pickle` | ISI-pair LLR CUSUM, with score per s and divergence columns. |
-| `CPA_cusum_mean_N100_llr_pair_div.pickle` | The same re-analysed from the spike file, plus the KL, JS and Fisher information columns. |
-| `CPA_psth_{mean,variance}_N100_{llr,ks,fluss}.pickle` | `psth_cusum_analysis` on the two spike files: change points of k-trial PSTHs (k = 5, 10, 25, 50, 100 resamples, 50 ms bins). |
+| `CPA_data_N100_mono.pickle` | FLUSS results: 100 repeats, noise resampled at 50 Hz. |
+| `CPA_data_N10_mono.pickle` | Earlier FLUSS run: 10 repeats, noise resampled at 10 kHz. |
+| `CPA_cusum_variance_N100_mono_spikes.pickle` | Raw spike times for the 100-repeat variance change point sweep (T = 10 s, CP at 5 s). |
+| `CPA_cusum_variance_N100_mono_llr_pair.pickle` | ISI-pair LLR CUSUM on the variance change point sweep. |
+| `CPA_cusum_mean_N100_mono_spikes.pickle` | Raw spike times for the 100-repeat CUSUM sweep (T = 10 s, CP at 5 s). |
+| `CPA_cusum_mean_N100_mono_ks.pickle` | Windowed KS CUSUM (`n_isi` = 5). |
+| `CPA_cusum_mean_N100_mono_llr.pickle` | LLR CUSUM, families gamma / lognormal / inverse Gaussian only. |
+| `CPA_cusum_mean_N100_mono_llr_gmm.pickle` | LLR CUSUM, plus 2-component log-ISI mixture. |
+| `CPA_cusum_mean_N100_mono_llr_gmm3.pickle` | LLR CUSUM, plus 2- and 3-component mixtures (current default), with score per s and divergence columns. |
+| `CPA_cusum_mean_N100_mono_llr_pair.pickle` | ISI-pair LLR CUSUM, with score per s and divergence columns. |
+| `CPA_cusum_mean_N100_mono_llr_pair_div.pickle` | The same re-analysed from the spike file, plus the KL, JS and Fisher information columns. |
+| `CPA_psth_{mean,variance}_N100_mono_{llr,ks,fluss}.pickle` | `psth_cusum_analysis` on the two spike files: change points of k-trial PSTHs (k = 5, 10, 25, 50, 100 resamples, 50 ms bins). |
 | `CPA_test_data.pickle`, `CPA_test_.pickle`, `results_test.pickle` | Small test runs. |
 | `plots/` | FLUSS figures for the N10 and N100 data sets (CAC, change point and AUC plots). |
 | `nohup.out` | Log of the last background run. |
