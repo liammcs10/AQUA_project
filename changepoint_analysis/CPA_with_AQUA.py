@@ -209,6 +209,11 @@ def simulate_runs(model, f_values, d_H, var, N_repeats, T, changepoint, dt = 0.1
     num_unique = N_iter // noise_steps      # number of random numbers to sample
     post = np.arange(num_unique) * noise_steps * dt >= changepoint     # noise samples held after the CP
     warm = np.arange(num_unique) * noise_steps * dt < t_warmup         # noise samples held in the warm-up
+    # biexp: the stimulus is constant over each noise sample, so brian gets one value per sample (200x less memory)
+    if biexponential:
+        assert N_iter % noise_steps == 0 and all(round(x / dt) % noise_steps == 0 for x in (changepoint, t_warmup)), \
+            "biexponential needs T, changepoint and t_warmup on the noise grid (1/noise_rate)"
+    width = num_unique if biexponential else N_iter
 
     # same neuron parameters for every (var, H) block and every repeat
     params_df = pd.DataFrame(params * (len(var) * len(d_H)))
@@ -217,7 +222,7 @@ def simulate_runs(model, f_values, d_H, var, N_repeats, T, changepoint, dt = 0.1
         reps = list(range(r0, min(r0 + repeats_per_batch, N_repeats)))
         print(f"Repeats {reps[0]}-{reps[-1]} of {N_repeats}")
 
-        I_inj = np.zeros((N_iter, len(reps) * N_sims)).T     # column-major: I_inj.T is contiguous, so brian's TimedArray needn't copy it
+        I_inj = np.zeros((width, len(reps) * N_sims)).T    # column-major: I_inj.T is contiguous, so brian's TimedArray needn't copy it
         for j, _ in enumerate(reps):
             for l, v in enumerate(var):
                 for m, h in enumerate(d_H):
@@ -231,7 +236,8 @@ def simulate_runs(model, f_values, d_H, var, N_repeats, T, changepoint, dt = 0.1
                     unique_samples = np.random.normal(size = num_unique) * sd
                     WN = np.repeat(unique_samples, noise_steps)
                     idx = j * N_sims + l * N_neurons * len(d_H) + m * N_neurons
-                    I_inj[idx:idx+N_neurons, :] = step + WN     # same noise for all f in this block
+                    I_row = step + WN
+                    I_inj[idx:idx+N_neurons, :] = I_row[::noise_steps] if biexponential else I_row     # same noise for all f in this block
 
         batch_df = pd.concat([params_df] * len(reps), ignore_index = True)
         if random_init:
@@ -245,7 +251,7 @@ def simulate_runs(model, f_values, d_H, var, N_repeats, T, changepoint, dt = 0.1
         if biexponential:
             start_scope()
             defaultclock.dt = dt*ms
-            stim = TimedArray(I_inj.T, dt = dt*ms)
+            stim = TimedArray(I_inj.T, dt = noise_steps*dt*ms)
             G, aut = batch.meetBrian(stim, autapse_type = 'biexponential',
                                      t_a1 = t_a1, t_a2 = t_a2, I_peak = batch.f)
             sm = SpikeMonitor(G)

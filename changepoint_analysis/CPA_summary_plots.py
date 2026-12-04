@@ -19,7 +19,7 @@ warnings.filterwarnings('ignore')
 from CPA_with_AQUA import *
 from aqua.plotting_functions import plot_raster
 
-AUTAPSE = os.environ.get('AUTAPSE', 'mono')     # 'mono' or 'biexp': which autapse model's data files to load
+AUTAPSE = os.environ.get('AUTAPSE', 'biexp')     # 'mono' or 'biexp': which autapse model's data files to load
 tag, CHANGE = f'N250_{AUTAPSE}', 'mean'   # CHANGE: 'mean' or 'variance'
 ISI_METHODS = ['llr_pair', 'edivisive_isi'] #, 'ks', 'npid']
 PSTH_METHODS = ['edivisive'] #, 'llr', 'esst']
