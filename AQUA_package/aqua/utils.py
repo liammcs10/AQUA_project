@@ -57,18 +57,17 @@ def binarise_spikes(spikes, dt, N_iter):
 def get_ISI_time_series(spikes, N_iter, dt):
     '''
     Returns a time series in which each point represents the ISI between
-    the closest spikes to that point in time. 
+    the closest spikes to that point in time (the spike before and the spike after).
+    Points before the first spike and after the last spike are NaN.
     '''
-    # create an ISI plot....
-    ISI_trace = np.zeros((len(spikes), N_iter))
-    ISIs = np.diff(spikes, axis = 1)
+    ISI_trace = np.full((len(spikes), N_iter), np.nan)
 
     for n, row in enumerate(spikes):
-        for i in range(len(row[~np.isnan(row)])-1):
-
-            idx_1 = int(row[i]/dt)
-            idx_2 = int(row[i+1]/dt)
-            ISI_trace[n, idx_1:idx_2] = ISIs[n, i]
+        spk = row[~np.isnan(row)]       # get spikes
+        idx = (spk / dt).astype(int)    # convert spike times to idx
+        
+        for i in range(len(spk) - 1):
+            ISI_trace[n, idx[i]:idx[i+1]] = spk[i+1] - spk[i]
 
     return ISI_trace
 
